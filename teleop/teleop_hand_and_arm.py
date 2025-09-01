@@ -42,10 +42,10 @@ def on_press(key):
     if key == 'r':
         start_signal = True
         logger_mp.info("Program start signal received.")
-    elif key == 'q':
+    elif key == 'q' and start_signal == True:
         stop_listening()
         running = False
-    elif key == 's':
+    elif key == 's' and start_signal == True:
         should_toggle_recording = True
     else:
         logger_mp.info(f"{key} was pressed, but no action is defined for this key.")
@@ -75,7 +75,7 @@ if __name__ == '__main__':
 
     args = parser.parse_args()
     logger_mp.info(f"args: {args}")
-    
+
     CAMERA_HEIGHT = 480          # 카메라의 높이 (모든 카메라 동일)
     HEAD_RGB_SINGLE_WIDTH = 858  # Head 카메라의 단일 RGB 이미지 폭 (Zed = 858, Realsense = 640)
     WRIST_IMG_WIDTH = 640        # Wrist 카메라의 RGB 및 Depth 이미지 각각의 폭 (Realsense = 640)
@@ -115,10 +115,10 @@ if __name__ == '__main__':
         "wrist_enable_depth_flags": [False, False], # 각 손목 카메라별 Depth 활성화 여부
         "debug": False
         }
-        
+
     total_head_width = HEAD_RGB_SINGLE_WIDTH * 2 if BINOCULAR else HEAD_RGB_SINGLE_WIDTH # RGB1 + RGB2
     if img_config['head_enable_depth']:
-        total_head_width += HEAD_RGB_SINGLE_WIDTH # Head Depth    
+        total_head_width += HEAD_RGB_SINGLE_WIDTH # Head Depth
 
     total_wrist_width = 0
     num_wrist_cameras = len(img_config['wrist_camera_id_numbers']) if WRIST else 0
@@ -139,11 +139,11 @@ if __name__ == '__main__':
     print("TOTAL_IMAGE_WIDTH:", TOTAL_IMAGE_WIDTH)
     
     img_config['head_camera_image_shape'][1] = TOTAL_IMAGE_WIDTH
-    
+
     # img_config 업데이트: head_camera_image_shape의 폭을 최종적으로 계산된 TOTAL_IMAGE_WIDTH로 설정
     # ImageClient가 단일 공유 메모리를 사용하고, 그 크기가 TOTAL_IMAGE_WIDTH로 설정되어야 함
     img_config['head_camera_image_shape'][1] = TOTAL_IMAGE_WIDTH
-    
+
     # tv_img_shape는 이제 전체 연결된 이미지의 크기를 나타냄
     tv_img_shape = (CAMERA_HEIGHT, TOTAL_IMAGE_WIDTH, 3)
     print(f"Calculated tv_img_shape: {tv_img_shape}") # 동적으로 계산된 최종 이미지 크기 출력
@@ -169,19 +169,18 @@ if __name__ == '__main__':
                                  return_state_data=True, return_hand_rot_data = False)
 
     # arm
-    if args.arm == 'G1_29':
+    if args.arm == "G1_29":
         # arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim)
         arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim, left_fix=args.left_fix)
         arm_ik = G1_29_ArmIK()
-    elif args.arm == 'G1_23':
+    elif args.arm == "G1_23":
         arm_ctrl = G1_23_ArmController(simulation_mode=args.sim)
         arm_ik = G1_23_ArmIK()
-    elif args.arm == 'H1_2':
+    elif args.arm == "H1_2":
         arm_ctrl = H1_2_ArmController(simulation_mode=args.sim)
         arm_ik = H1_2_ArmIK()
-    elif args.arm == 'H1':
+    elif args.arm == "H1":
         arm_ctrl = H1_ArmController(simulation_mode=args.sim)
-        arm_ik = H1_ArmIK()
 
     # end-effector
     if args.ee == "dex3":
@@ -281,8 +280,8 @@ if __name__ == '__main__':
             if args.xr_mode == "controller" and args.motion:
                 # quit teleoperate
                 if tele_data.tele_state.right_aButton:
-                    running = False
                     stop_listening()
+                    running = False
                 # command robot to enter damping mode. soft emergency stop function
                 if tele_data.tele_state.left_thumbstick_state and tele_data.tele_state.right_thumbstick_state:
                     sport_client.Damp()
@@ -307,23 +306,23 @@ if __name__ == '__main__':
                 sol_q = left_arm_fix_q
             logger_mp.debug(f"ik:\t{round(time_ik_end - time_ik_start, 6)}")
             arm_ctrl.ctrl_dual_arm(sol_q, sol_tauff)
-            
+
             current_full_image = tv_img_array.copy()
-                
+
             # 이미지 슬라이싱 및 시각화 준비
             current_idx = 0
-            
+
             # 이미지를 두 줄로 나누기 위한 리스트
             first_row_images = []
             second_row_images = []
-            
+
             # Head RGB1
             current_head_rgb1 = current_full_image[:, current_idx : current_idx + HEAD_RGB_SINGLE_WIDTH]
             current_idx += HEAD_RGB_SINGLE_WIDTH
             first_row_images.append(cv2.resize(current_head_rgb1, (HEAD_RGB_SINGLE_WIDTH // 2, CAMERA_HEIGHT // 2)))
-            
-            # Head RGB2 
-            if BINOCULAR:           
+
+            # Head RGB2
+            if BINOCULAR:
                 current_head_rgb2 = current_full_image[:, current_idx : current_idx + HEAD_RGB_SINGLE_WIDTH]
                 current_idx += HEAD_RGB_SINGLE_WIDTH
                 first_row_images.append(cv2.resize(current_head_rgb2, (HEAD_RGB_SINGLE_WIDTH // 2, CAMERA_HEIGHT // 2)))
@@ -334,26 +333,26 @@ if __name__ == '__main__':
                 current_head_depth = current_full_image[:, current_idx : current_idx + HEAD_RGB_SINGLE_WIDTH]
                 current_idx += HEAD_RGB_SINGLE_WIDTH
                 first_row_images.append(cv2.resize(current_head_depth, (HEAD_RGB_SINGLE_WIDTH // 2, CAMERA_HEIGHT // 2)))
-            
+
             # Wrist Cameras (RGB + Depth) 동적 처리
             current_wrist_rgb_images = {}
             current_wrist_depth_images = {}
-            
+
             # 전체 카메라 이미지 개수를 세어 4개씩 줄을 나눔
             # Head RGB1, Head RGB2, Head Depth (선택적) -> 최대 3개
             # 나머지 Wrist 카메라 이미지는 한 카메라당 RGB, Depth (선택적) -> 최대 2개
-            
+
             # Head 카메라 이미지가 3개인 경우, 첫 번째 줄에 3개 이미지가 들어가고,
             # 첫 번째 Wrist 카메라의 RGB가 첫 번째 줄의 4번째 이미지로 들어감
             # 이후 이미지는 두 번째 줄로 이동
-            
+
             wrist_images_processed_count = 0
-            
+
             for i, wrist_id in enumerate(img_config['wrist_camera_id_numbers']):
                 # Wrist RGB
                 wrist_rgb_image = current_full_image[:, current_idx : current_idx + WRIST_IMG_WIDTH]
                 current_idx += WRIST_IMG_WIDTH
-                
+
                 resized_wrist_rgb = cv2.resize(wrist_rgb_image, (WRIST_IMG_WIDTH // 2, CAMERA_HEIGHT // 2))
                 if len(first_row_images) < 4:
                     first_row_images.append(resized_wrist_rgb)
@@ -366,7 +365,7 @@ if __name__ == '__main__':
                 if img_config['wrist_enable_depth_flags'][i]:
                     wrist_depth_image = current_full_image[:, current_idx : current_idx + WRIST_IMG_WIDTH]
                     current_idx += WRIST_IMG_WIDTH
-                    
+
                     resized_wrist_depth = cv2.resize(wrist_depth_image, (WRIST_IMG_WIDTH // 2, CAMERA_HEIGHT // 2))
                     if len(first_row_images) < 4:
                         first_row_images.append(resized_wrist_depth)
@@ -374,27 +373,27 @@ if __name__ == '__main__':
                         second_row_images.append(resized_wrist_depth)
                     current_wrist_depth_images[f"wrist_depth_{i}"] = wrist_depth_image
                     wrist_images_processed_count += 1
-            
+
             # 모든 이미지를 가로로 합쳐서 표시합니다.
             # np.hstack은 리스트의 모든 이미지를 동일한 높이로 가정합니다.
-            
+
             final_display_image = None
-            
+
             if first_row_images:
                 first_row_hstack = np.hstack(first_row_images)
                 if second_row_images:
                     second_row_hstack = np.hstack(second_row_images)
-                    
+
                     # 두 줄의 폭을 맞춰야 함 (더 짧은 줄에 빈 공간 추가)
                     max_row_width = max(first_row_hstack.shape[1], second_row_hstack.shape[1])
-                    
+
                     if first_row_hstack.shape[1] < max_row_width:
                         padding = np.zeros((first_row_hstack.shape[0], max_row_width - first_row_hstack.shape[1], 3), dtype=np.uint8)
                         first_row_hstack = np.hstack((first_row_hstack, padding))
                     elif second_row_hstack.shape[1] < max_row_width:
                         padding = np.zeros((second_row_hstack.shape[0], max_row_width - second_row_hstack.shape[1], 3), dtype=np.uint8)
                         second_row_hstack = np.hstack((second_row_hstack, padding))
-                        
+
                     final_display_image = np.vstack((first_row_hstack, second_row_hstack))
                 else:
                     final_display_image = first_row_hstack
@@ -463,7 +462,7 @@ if __name__ == '__main__':
                     right_hand_action = []
                     current_body_state = []
                     current_body_action = []
-                    
+
                 # arm state and action
                 left_arm_state  = current_lr_arm_q[:7]
                 right_arm_state = current_lr_arm_q[-7:]
@@ -477,7 +476,7 @@ if __name__ == '__main__':
                         colors[f"head_color_1"] = current_head_rgb2
                     if img_config['head_enable_depth'] and current_head_depth is not None:
                         depths[f"head_depth_0"] = current_head_depth # Head Depth를 colors에 저장
-                    
+
 
                     # Wrist Cameras RGB 및 Depth 동적 기록 (모두 colors에 저장)
                     colors.update(current_wrist_rgb_images) # 모든 wrist RGB 이미지 추가
