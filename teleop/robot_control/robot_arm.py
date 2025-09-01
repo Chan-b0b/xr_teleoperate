@@ -11,8 +11,56 @@ from unitree_sdk2py.utils.crc import CRC
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import ( LowCmd_  as go_LowCmd, LowState_ as go_LowState)  # idl for h1
 from unitree_sdk2py.idl.default import unitree_go_msg_dds__LowCmd_
 
+stand_q = [
+    -0.26773834, -0.02886438,  0.02314281,  0.51035547, -0.2644988,   0.02171616,
+    -0.23802385,  0.00666428, -0.00588036,  0.45418596, -0.25564903, -0.05142117,
+    -0.00171757,  0.,          0.,
+    0.2911973,   0.21536684, -0.02536267,  0.97964668,  0.06205654,  0.07514071, -0.0302031,
+    0.29247999, -0.21656477, 0.03466272,  0.97904754, -0.12390709,  0.0477674,   0.04607249
+]
+stand_dq = [
+    0.01542746, -0.00109083, -0.00685665, -0.00545415,  0.00538498, -0.00921441,
+    0.01714163, -0.0141808,  -0.00685665, -0.01090831, -0.00652994, -0.00921766,
+    -0.03942574, 0.,          0.,
+    -0.0076699,  -0.01073787,  0.01687379,     0.,      -0.00306796, -0.00294524,  0.01079922,
+    0.00613592,  0.00613592,  -0.01227185, -0.00613592, -0.01227185,  0.00490874, -0.00883573
+]
+stand_tau = [
+    -5.81676149,   6.15234375,  -2.51686788, -13.62304688,   1.25451958, -1.86804092,
+    5.59303999,  -6.6796875,    3.69140625,  -7.11914062,   3.93602324,  -2.33069181,
+    0.279652,     0.,           0.,
+    0.625,        1.875,        0.5625,     -0.6875,       0.25,   -0.234375,     0.14648438,
+    0.8125,      -2.1875,     -0.5,   -0.375,       -0.1875,      -0.15625,     -0.15625]
+
+left_arm_fix_q = [ 0, 0, 0, 0, 0, 0,
+                   0, 0, 0, 0, 0, 0,
+                   0, 0, 0,
+    0.072, 0.250, 0.397, 0.869, -0.012, -0.884, 0.2884]
+
+
 import logging_mp
 logger_mp = logging_mp.get_logger(__name__)
+
+class G1_29_JointLegIndex(IntEnum):
+    # Left leg
+    kLeftHipPitch = 0
+    kLeftHipRoll = 1
+    kLeftHipYaw = 2
+    kLeftKnee = 3
+    kLeftAnklePitch = 4
+    kLeftAnkleRoll = 5
+
+    # Right leg
+    kRightHipPitch = 6
+    kRightHipRoll = 7
+    kRightHipYaw = 8
+    kRightKnee = 9
+    kRightAnklePitch = 10
+    kRightAnkleRoll = 11
+
+    kWaistYaw = 12
+    kWaistRoll = 13
+    kWaistPitch = 14
 
 kTopicLowCommand_Debug  = "rt/lowcmd"
 kTopicLowCommand_Motion = "rt/arm_sdk"
@@ -59,9 +107,13 @@ class DataBuffer:
             self.data = data
 
 class G1_29_ArmController:
-    def __init__(self, motion_mode = False, simulation_mode = False):
+    def __init__(self, motion_mode = False, simulation_mode = False, left_fix = True):
         logger_mp.info("Initialize G1_29_ArmController...")
-        self.q_target = np.zeros(14)
+        self.left_fix = left_fix
+        
+        self.q_target = np.array([0.072, 0.250, 0.397, 0.869, -0.012, -0.884, 0.2884, 
+                                      0, 0, 0, 0, 0, 0, 0]) if self.left_fix else np.zeros(14)
+        # self.q_target = np.zeros(14)
         self.tauff_target = np.zeros(14)
         self.motion_mode = motion_mode
         self.simulation_mode = simulation_mode
@@ -161,8 +213,39 @@ class G1_29_ArmController:
         motion_scale = np.max(np.abs(delta)) / (velocity_limit * self.control_dt)
         cliped_arm_q_target = current_q + delta / max(motion_scale, 1.0)
         return cliped_arm_q_target
+    
+    def LowCmdStandWrite(self):
+        self.all_motor_q = self.get_current_motor_q()
+
+        _time = 0.
+        _delta_dt = 0.02
+        _duration = 3.
+        start_time = time.time()
+        
+        while _time <= _duration:
+            for id in G1_29_JointLegIndex:
+                self.msg.motor_cmd[id].tau = stand_tau[id]
+                self.msg.motor_cmd[id].dq = stand_dq[id]
+                # target - current
+                delta = stand_q[id] - self.all_motor_q[id]
+                self.msg.motor_cmd[id].q = self.all_motor_q[id] + delta * (_time / _duration)
+            if self.left_fix == True:
+                for id in G1_29_LeftJointArmIndex:
+                    self.msg.motor_cmd[id].tau = stand_tau[id]
+                    self.msg.motor_cmd[id].dq = stand_dq[id]
+                    delta_arm = left_arm_fix_q[id] - self.all_motor_q[id]
+                    self.msg.motor_cmd[id].q = self.all_motor_q[id] + delta_arm * (_time / _duration)
+
+            self.msg.crc = self.crc.Crc(self.msg)
+            self.lowcmd_publisher.Write(self.msg)
+
+            _time += _delta_dt
+            time.sleep(0.01)
 
     def _ctrl_motor_state(self):
+
+        self.LowCmdStandWrite()
+
         if self.motion_mode:
             self.msg.motor_cmd[G1_29_JointIndex.kNotUsedJoint0].q = 1.0;
 
@@ -225,7 +308,8 @@ class G1_29_ArmController:
         max_attempts = 100
         current_attempts = 0
         with self.ctrl_lock:
-            self.q_target = np.zeros(14)
+            self.q_target = np.array([0.072, 0.250, 0.397, 0.869, -0.012, -0.884, 0.2884, 
+                                      0, 0, 0, 0, 0, 0, 0]) if self.left_fix else np.zeros(14)
             # self.tauff_target = np.zeros(14)
         tolerance = 0.05  # Tolerance threshold for joint angles to determine "close to zero", can be adjusted based on your motor's precision requirements
         while current_attempts < max_attempts:
@@ -277,6 +361,16 @@ class G1_29_ArmController:
             G1_29_JointIndex.kRightWristYaw.value,
         ]
         return motor_index.value in wrist_motors
+    
+class G1_29_LeftJointArmIndex(IntEnum):
+    # Left arm
+    kLeftShoulderPitch = 15
+    kLeftShoulderRoll = 16
+    kLeftShoulderYaw = 17
+    kLeftElbow = 18
+    kLeftWristRoll = 19
+    kLeftWristPitch = 20
+    kLeftWristyaw = 21
 
 class G1_29_JointArmIndex(IntEnum):
     # Left arm

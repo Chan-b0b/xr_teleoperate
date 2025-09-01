@@ -1,3 +1,4 @@
+# this file is legacy, need to fix.
 from unitree_sdk2py.core.channel import ChannelPublisher, ChannelSubscriber, ChannelFactoryInitialize # dds
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorCmds_, MotorStates_                           # idl
 from unitree_sdk2py.idl.default import unitree_go_msg_dds__MotorCmd_
@@ -18,8 +19,9 @@ kTopicInspireState = "rt/inspire/state"
 
 class Inspire_Controller:
     def __init__(self, left_hand_array, right_hand_array, dual_hand_data_lock = None, dual_hand_state_array = None,
-                       dual_hand_action_array = None, fps = 100.0, Unit_Test = False, simulation_mode = False):
+                       dual_hand_action_array = None, fps = 100.0, Unit_Test = False, simulation_mode = False, left_fix = False):
         logger_mp.info("Initialize Inspire_Controller...")
+        self.left_fix = left_fix
         self.fps = fps
         self.Unit_Test = Unit_Test
         self.simulation_mode = simulation_mode
@@ -68,9 +70,9 @@ class Inspire_Controller:
             hand_msg  = self.HandState_subscriber.Read()
             if hand_msg is not None:
                 for idx, id in enumerate(Inspire_Left_Hand_JointIndex):
-                    self.right_hand_state_array[idx] = hand_msg.states[id].q
-                for idx, id in enumerate(Inspire_Right_Hand_JointIndex):
                     self.left_hand_state_array[idx] = hand_msg.states[id].q
+                for idx, id in enumerate(Inspire_Right_Hand_JointIndex):
+                    self.right_hand_state_array[idx] = hand_msg.states[id].q
             time.sleep(0.002)
 
     def ctrl_dual_hand(self, left_q_target, right_q_target):
@@ -78,9 +80,9 @@ class Inspire_Controller:
         Set current left, right hand motor state target q
         """
         for idx, id in enumerate(Inspire_Left_Hand_JointIndex):             
-            self.hand_msg.cmds[id].q = left_q_target[idx]         
+            self.hand_msg.cmds[id].q = left_q_target[idx]
         for idx, id in enumerate(Inspire_Right_Hand_JointIndex):             
-            self.hand_msg.cmds[id].q = right_q_target[idx] 
+            self.hand_msg.cmds[id].q = right_q_target[idx]
 
         self.HandCmb_publisher.Write(self.hand_msg)
         # logger_mp.debug("hand ctrl publish ok.")
@@ -141,6 +143,8 @@ class Inspire_Controller:
                             left_q_target[idx]  = normalize(left_q_target[idx], -0.1, 1.3)
                             right_q_target[idx] = normalize(right_q_target[idx], -0.1, 1.3)
 
+                # left_q_target = np.array([1,1,1,1,1,1]) if self.left_fix else left_q_target
+                
                 # get dual hand action
                 action_data = np.concatenate((left_q_target, right_q_target))    
                 if dual_hand_state_array and dual_hand_action_array:
