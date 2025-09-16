@@ -10,6 +10,7 @@ from unitree_sdk2py.utils.crc import CRC
 
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import ( LowCmd_  as go_LowCmd, LowState_ as go_LowState)  # idl for h1
 from unitree_sdk2py.idl.default import unitree_go_msg_dds__LowCmd_
+from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
 
 stand_q = [
     -0.26773834, -0.02886438,  0.02314281,  0.51035547, -0.2644988,   0.02171616,
@@ -137,6 +138,11 @@ class G1_29_ArmController:
             ChannelFactoryInitialize(1)
         else:
             ChannelFactoryInitialize(0)
+            # 디버그 모드 전환
+            msc = MotionSwitcherClient()
+            msc.SetTimeout(2.0)
+            msc.Init()
+            msc.ReleaseMode()
 
         if self.motion_mode:
             self.lowcmd_publisher = ChannelPublisher(kTopicLowCommand_Motion, hg_LowCmd)
