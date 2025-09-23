@@ -17,8 +17,10 @@ sys.path.append(parent_dir)
 from televuer import TeleVuerWrapper
 from teleop.robot_control.robot_arm import G1_29_ArmController, G1_23_ArmController, H1_2_ArmController, H1_ArmController
 from teleop.robot_control.robot_arm_ik import G1_29_ArmIK, G1_23_ArmIK, H1_2_ArmIK, H1_ArmIK
+from teleop.robot_control.robot_arm_ik_improved import G1_29_ArmIK_Improved as G1_29_ArmIK_Improved
 from teleop.robot_control.robot_hand_unitree import Dex3_1_Controller, Dex1_1_Gripper_Controller
 from teleop.robot_control.robot_hand_inspire import Inspire_Controller
+from teleop.robot_control.robot_hand_inspire_FTP import Inspire_Controller as Inspire_ControllerFTP
 from teleop.robot_control.robot_hand_brainco import Brainco_Controller
 from teleop.image_server.image_client import ImageClient
 from teleop.utils.episode_writer import EpisodeWriter
@@ -60,7 +62,7 @@ if __name__ == '__main__':
     # basic control parameters
     parser.add_argument('--xr-mode', type=str, choices=['hand', 'controller'], default='hand', help='Select XR device tracking source')
     parser.add_argument('--arm', type=str, choices=['G1_29', 'G1_23', 'H1_2', 'H1'], default='G1_29', help='Select arm controller')
-    parser.add_argument('--ee', type=str, choices=['dex1', 'dex3', 'inspire1', 'brainco'], default='inspire1', help='Select end effector controller')
+    parser.add_argument('--ee', type=str, choices=['dex1', 'dex3', 'inspire1', 'brainco', 'inspire2'], default='inspire1', help='Select end effector controller')
     # mode flags
     parser.add_argument('--record', action = 'store_true', help = 'Enable data recording')
     parser.set_defaults(record=True)
@@ -172,7 +174,7 @@ if __name__ == '__main__':
     if args.arm == "G1_29":
         # arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim)
         arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim, left_fix=args.left_fix)
-        arm_ik = G1_29_ArmIK()
+        arm_ik = G1_29_ArmIK_Improved()
     elif args.arm == "G1_23":
         arm_ctrl = G1_23_ArmController(simulation_mode=args.sim)
         arm_ik = G1_23_ArmIK()
@@ -212,6 +214,13 @@ if __name__ == '__main__':
         dual_hand_action_array = Array('d', 12, lock=False)  # [output] current left, right hand action(12) data.
         hand_ctrl = Brainco_Controller(left_hand_pos_array, right_hand_pos_array, dual_hand_data_lock,
                                        dual_hand_state_array, dual_hand_action_array, simulation_mode=args.sim)
+    elif args.ee == "inspire2":
+        left_hand_pos_array = Array('d', 75, lock=True)
+        right_hand_pos_array = Array('d', 75, lock=True)
+        dual_hand_data_lock = Lock()
+        dual_hand_state_array = Array('d', 12, lock=False)
+        dual_hand_action_array = Array('d', 12, lock=False)
+        hand_ctrl = Inspire_ControllerFTP(left_hand_pos_array, right_hand_pos_array, dual_hand_data_lock, dual_hand_state_array, dual_hand_action_array)
     else:
         pass
 
@@ -258,7 +267,7 @@ if __name__ == '__main__':
                         publish_reset_category(1, reset_pose_publisher)
             # get input data
             tele_data = tv_wrapper.get_motion_state_data()
-            if (args.ee == "dex3" or args.ee == "inspire1" or args.ee == "brainco") and args.xr_mode == "hand":
+            if (args.ee == "dex3" or args.ee == "inspire1" or args.ee == "brainco" or args.ee == "inspire2") and args.xr_mode == "hand":
                 with left_hand_pos_array.get_lock():
                     left_hand_pos_array[:] = tele_data.left_hand_pos.flatten()
                 with right_hand_pos_array.get_lock():
@@ -293,10 +302,11 @@ if __name__ == '__main__':
             # get current robot state data.
             current_lr_arm_q  = arm_ctrl.get_current_dual_arm_q()
             current_lr_arm_dq = arm_ctrl.get_current_dual_arm_dq()
+            current_lr_arm_tau = arm_ctrl.get_current_dual_arm_tau()
 
             # solve ik using motor data and wrist pose, then use ik results to control arms.
             time_ik_start = time.time()
-            sol_q, sol_tauff  = arm_ik.solve_ik(tele_data.left_arm_pose, tele_data.right_arm_pose, current_lr_arm_q, current_lr_arm_dq)
+            sol_q, sol_tauff, sol_dq  = arm_ik.solve_ik(tele_data.left_arm_pose, tele_data.right_arm_pose, current_lr_arm_q, current_lr_arm_dq)
             time_ik_end = time.time()
             if args.left_fix == True:
                 left_arm_fix_q = np.concatenate([
@@ -447,7 +457,7 @@ if __name__ == '__main__':
                         current_body_action = [-tele_data.tele_state.left_thumbstick_value[1]  * 0.3,
                                                -tele_data.tele_state.left_thumbstick_value[0]  * 0.3,
                                                -tele_data.tele_state.right_thumbstick_value[0] * 0.3]
-                elif (args.ee == "inspire1" or args.ee == "brainco") and args.xr_mode == "hand":
+                elif (args.ee == "inspire1" or args.ee == "brainco" or args.ee == "inspire2") and args.xr_mode == "hand":
                     with dual_hand_data_lock:
                         left_ee_state = dual_hand_state_array[:6]
                         right_ee_state = dual_hand_state_array[-6:]
@@ -466,8 +476,16 @@ if __name__ == '__main__':
                 # arm state and action
                 left_arm_state  = current_lr_arm_q[:7]
                 right_arm_state = current_lr_arm_q[-7:]
+                left_arm_dq_state = current_lr_arm_dq[:7]
+                right_arm_dq_state = current_lr_arm_dq[-7:]
+                left_arm_tau_state = current_lr_arm_tau[:7]
+                right_arm_tau_state = current_lr_arm_tau[-7:]
                 left_arm_action = sol_q[:7]
                 right_arm_action = sol_q[-7:]
+                left_arm_dq = sol_dq[:7]
+                right_arm_dq = sol_dq[-7:]
+                left_arm_tau_action = sol_tauff[:7]
+                right_arm_tau_action = sol_tauff[-7:]
                 if is_recording:
                     colors = {}
                     depths = {}
@@ -484,18 +502,18 @@ if __name__ == '__main__':
                     states = {
                         "left_arm": {                                                                    
                             "qpos":   left_arm_state.tolist(),    # numpy.array -> list
-                            "qvel":   [],                          
-                            "torque": [],                        
-                        }, 
-                        "right_arm": {                                                                    
-                            "qpos":   right_arm_state.tolist(),       
-                            "qvel":   [],                          
-                            "torque": [],                         
+                            "qvel":   left_arm_dq_state.tolist(),
+                            "torque": left_arm_tau_state.tolist(),
+                        },
+                        "right_arm": {
+                            "qpos":   right_arm_state.tolist(),
+                            "qvel":   right_arm_dq_state.tolist(),
+                            "torque": right_arm_tau_state.tolist(),
                         },                        
                         "left_ee": {
                             "qpos":   left_ee_state,           
                             "qvel":   [],                           
-                            "torque": [],                          
+                            "torque": [],
                         }, 
                         "right_ee": {
                             "qpos":   right_ee_state,       
@@ -509,13 +527,13 @@ if __name__ == '__main__':
                     actions = {
                         "left_arm": {                                   
                             "qpos":   left_arm_action.tolist(),       
-                            "qvel":   [],       
-                            "torque": [],      
+                            "qvel":   left_arm_dq.tolist(),       
+                            "torque": left_arm_tau_action.tolist(),      
                         }, 
                         "right_arm": {                                   
                             "qpos":   right_arm_action.tolist(),       
-                            "qvel":   [],       
-                            "torque": [],       
+                            "qvel":   right_arm_dq.tolist(),       
+                            "torque": right_arm_tau_action.tolist(),       
                         },                         
                         "left_ee": {
                             "qpos":   left_hand_action,       
