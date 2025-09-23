@@ -1,0 +1,592 @@
+import numpy as np
+import time
+import argparse
+import cv2
+from multiprocessing import shared_memory, Value, Array, Lock
+import threading
+
+import logging_mp
+logging_mp.basic_config(level=logging_mp.INFO)
+logger_mp = logging_mp.get_logger(__name__)
+
+import os 
+import sys
+current_dir = os.path.dirname(os.path.abspath(__file__))
+parent_dir = os.path.dirname(current_dir)
+sys.path.append(parent_dir)
+
+from televuer import TeleVuerWrapper
+from teleop.robot_control.robot_arm import G1_29_ArmController, G1_23_ArmController, H1_2_ArmController, H1_ArmController
+from teleop.robot_control.robot_arm_ik import G1_29_ArmIK, G1_23_ArmIK, H1_2_ArmIK, H1_ArmIK
+from teleop.robot_control.robot_hand_unitree import Dex3_1_Controller, Gripper_Controller
+from teleop.robot_control.robot_hand_inspire import Inspire_Controller
+from teleop.image_server.image_client import ImageClient
+from teleop.utils.episode_writer import EpisodeWriter
+from sshkeyboard import listen_keyboard, stop_listening
+
+# head control
+from teleop.robot_control.robot_head_dynamixel import Dynamixel_Controller
+from pytransform3d import rotations
+from teleop.televuer.constants_vuer import *
+
+# for simulation
+from unitree_sdk2py.core.channel import ChannelPublisher
+from unitree_sdk2py.idl.std_msgs.msg.dds_ import String_
+def publish_reset_category(category: int,publisher): # Scene Reset signal
+    msg = String_(data=str(category))
+    publisher.Write(msg)
+    logger_mp.info(f"published reset category: {category}")
+
+# state transition
+start_signal = False
+running = True
+should_toggle_recording = False
+is_recording = False
+def on_press(key):
+    global running, start_signal, should_toggle_recording
+    if key == 'r':
+        start_signal = True
+        logger_mp.info("Program start signal received.")
+    elif key == 'q':
+        stop_listening()
+        running = False
+    elif key == 's':
+        should_toggle_recording = True
+    else:
+        logger_mp.info(f"{key} was pressed, but no action is defined for this key.")
+listen_keyboard_thread = threading.Thread(target=listen_keyboard, kwargs={"on_press": on_press, "until": None, "sequential": False,}, daemon=True)
+listen_keyboard_thread.start()
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--task_dir', type = str, default = './utils/data', help = 'path to save data')
+    parser.add_argument('--frequency', type = float, default = 30.0, help = 'save data\'s frequency')
+
+    parser.add_argument('--xr-mode', type=str, choices=['hand', 'controller'], default='hand', help='Select XR device tracking source')
+    parser.add_argument('--arm', type=str, choices=['G1_29', 'G1_23', 'H1_2', 'H1'], default='G1_29', help='Select arm controller')
+    parser.add_argument('--ee', type=str, choices=['dex3', 'gripper', 'inspire1', 'no_hand'], default='no_hand', help='Select end effector controller')
+
+    parser.add_argument('--record', action = 'store_true', help = 'Enable data recording')
+    parser.set_defaults(record=True)
+    parser.add_argument('--motion', action = 'store_true', help = 'Enable motion control mode')
+    parser.add_argument('--headless', action='store_true', help='Enable headless mode (no display)')
+    parser.set_defaults(headless=True)
+    parser.add_argument('--sim', action = 'store_true', help = 'Enable isaac simulation mode')
+
+    parser.add_argument('--left_fix', dest='left_fix', action='store_true', help='Fix left arm')
+    parser.add_argument('--no_left_fix', dest='left_fix', action='store_false', help='Do not fix left arm')
+    parser.set_defaults(left_fix=False)
+
+    args = parser.parse_args()
+    logger_mp.info(f"args: {args}")
+    
+    CAMERA_HEIGHT = 480          # 카메라의 높이 (모든 카메라 동일)
+    HEAD_RGB_SINGLE_WIDTH = 858  # Head 카메라의 단일 RGB 이미지 폭 (Zed = 858, Realsense = 640)
+    WRIST_IMG_WIDTH = 640        # Wrist 카메라의 RGB 및 Depth 이미지 각각의 폭 (Realsense = 640)
+    # 이미지 파싱 로직에 사용될 상수 정의
+    BINOCULAR = True # 쌍안 카메라 사용 여부 (ZED 스테레오 카메라 or OpenCV 쌍안 카메라)
+    WRIST = True     # Wrist 카메라가 존재하는지 여부
+
+    # image client: img_config should be the same as the configuration in image_server.py (of Robot's development computing unit)
+    if args.sim:
+        img_config = {
+            'fps': 30,
+            'head_camera_type': 'opencv',
+            'head_camera_image_shape': [480, 640],  # Head camera resolution
+            'head_camera_id_numbers': [0],
+            'wrist_camera_type': 'opencv',
+            'wrist_camera_image_shape': [480, 640],  # Wrist camera resolution
+            'wrist_camera_id_numbers': [2, 4],
+        }
+    else:
+        img_config = {
+        "_comment_camera_type": "opencv or realsense or zed",
+        "_comment_camera_image_shape": "480, 1716 for Zed Camera. 480, 1280 for Binocular Camera. All other cameras are 480, 640",
+        "_comment_camera_id_numbers": "/dev/video_zed_mini for zed camera. Right Wrist = 218622272884. Front = 336222300294. Left Wrist = 218622271781. D435I = 939622071473",
+        "head_enable_depth": False, # Head 카메라의 Depth 활성화 여부
+        "fps": 30,
+        "head_camera_type": "zed",
+        "head_camera_image_shape": [CAMERA_HEIGHT, HEAD_RGB_SINGLE_WIDTH], # 단일 head 이미지 해상도 (폭은 나중에 계산)
+        "head_camera_id_numbers": [0],
+        "wrist_camera_type": "realsense",
+        "wrist_camera_image_shape": [CAMERA_HEIGHT, WRIST_IMG_WIDTH], # 단일 wrist 이미지 해상도
+        "wrist_camera_id_numbers": ["336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+        # "wrist_camera_id_numbers": ["939622071473", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+        # "wrist_camera_id_numbers": ["939622071473", "336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+        "wrist_enable_depth_flags": [False, False], # 각 손목 카메라별 Depth 활성화 여부
+        "debug": False
+        }
+        
+    total_head_width = HEAD_RGB_SINGLE_WIDTH * 2 if BINOCULAR else HEAD_RGB_SINGLE_WIDTH # RGB1 + RGB2
+    if img_config['head_enable_depth']:
+        total_head_width += HEAD_RGB_SINGLE_WIDTH # Head Depth    
+
+    total_wrist_width = 0
+    num_wrist_cameras = len(img_config['wrist_camera_id_numbers']) if WRIST else 0
+
+    # wrist_enable_depth_flags 리스트 길이가 wrist_camera_id_numbers와 일치하는지 확인
+    if len(img_config['wrist_enable_depth_flags']) != num_wrist_cameras:
+        print("Warning: wrist_enable_depth_flags length does not match wrist_camera_id_numbers. Defaulting all wrist depth to False.")
+        img_config['wrist_enable_depth_flags'] = [False] * num_wrist_cameras
+
+    for i in range(num_wrist_cameras):
+        total_wrist_width += WRIST_IMG_WIDTH # Wrist RGB
+        if img_config['wrist_enable_depth_flags'][i]:
+            total_wrist_width += WRIST_IMG_WIDTH # Wrist Depth
+
+    print("total_wrist_width:", total_wrist_width)
+    print("total_head_width:", total_head_width)
+    TOTAL_IMAGE_WIDTH = total_head_width + total_wrist_width
+    print("TOTAL_IMAGE_WIDTH:", TOTAL_IMAGE_WIDTH)
+
+    
+    img_config['head_camera_image_shape'][1] = TOTAL_IMAGE_WIDTH
+    
+    # img_config 업데이트: head_camera_image_shape의 폭을 최종적으로 계산된 TOTAL_IMAGE_WIDTH로 설정
+    # ImageClient가 단일 공유 메모리를 사용하고, 그 크기가 TOTAL_IMAGE_WIDTH로 설정되어야 함
+    img_config['head_camera_image_shape'][1] = TOTAL_IMAGE_WIDTH
+    
+    # tv_img_shape는 이제 전체 연결된 이미지의 크기를 나타냄
+    tv_img_shape = (CAMERA_HEIGHT, TOTAL_IMAGE_WIDTH, 3)
+    print(f"Calculated tv_img_shape: {tv_img_shape}") # 동적으로 계산된 최종 이미지 크기 출력
+    tv_img_shm = shared_memory.SharedMemory(create=True, size=np.prod(tv_img_shape) * np.uint8().itemsize)
+    tv_img_array = np.ndarray(tv_img_shape, dtype=np.uint8, buffer=tv_img_shm.buf)
+
+    # ImageClient 초기화: 모든 이미지가 tv_img_shm을 통해 들어오므로 wrist_img_shape와 wrist_img_shm_name 인자 제거
+    # ImageClient는 이제 img_config 전체를 받아들이도록 변경하여 내부에서 동적으로 파싱하도록 할 수 있습니다.
+    # 기존 ImageClient의 __init__이 어떤 인자를 받는지 확실하지 않으므로, tv_img_shape와 shm_name만 넘겨주되,
+    # ImageClient 내부 로직도 이 config를 바탕으로 이미지 파싱 로직을 업데이트해야 합니다.
+    # 여기서는 ImageClient가 전달된 tv_img_shape에 맞춰 공유 메모리에서 데이터를 읽는다고 가정합니다.
+    img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False) # img_config 전달
+
+    image_receive_thread = threading.Thread(target = img_client.receive_process, daemon = True)
+    image_receive_thread.daemon = True
+    image_receive_thread.start()
+
+    # television: obtain hand pose data from the XR device and transmit the robot's head camera image to the XR device.
+    tv_wrapper = TeleVuerWrapper(binocular=BINOCULAR, use_hand_tracking=args.xr_mode == 'hand', img_shape=tv_img_shape, img_shm_name=tv_img_shm.name, 
+                                 return_state_data=True, return_hand_rot_data = False)
+
+    # arm
+    if args.arm == 'G1_29':
+        # arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim)
+        arm_ctrl = G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim, left_fix=True) if args.left_fix else G1_29_ArmController(motion_mode=args.motion, simulation_mode=args.sim, left_fix=False)
+        arm_ik = G1_29_ArmIK()
+    elif args.arm == 'G1_23':
+        arm_ctrl = G1_23_ArmController(simulation_mode=args.sim)
+        arm_ik = G1_23_ArmIK()
+    elif args.arm == 'H1_2':
+        arm_ctrl = H1_2_ArmController(simulation_mode=args.sim)
+        arm_ik = H1_2_ArmIK()
+    elif args.arm == 'H1':
+        arm_ctrl = H1_ArmController(simulation_mode=args.sim)
+        arm_ik = H1_ArmIK()
+
+    # end-effector
+    if args.ee == "dex3":
+        left_hand_pos_array = Array('d', 75, lock = True)      # [input]
+        right_hand_pos_array = Array('d', 75, lock = True)     # [input]
+        dual_hand_data_lock = Lock()
+        dual_hand_state_array = Array('d', 14, lock = False)   # [output] current left, right hand state(14) data.
+        dual_hand_action_array = Array('d', 14, lock = False)  # [output] current left, right hand action(14) data.
+        hand_ctrl = Dex3_1_Controller(left_hand_pos_array, right_hand_pos_array, dual_hand_data_lock, dual_hand_state_array, dual_hand_action_array)
+    elif args.ee == "gripper":
+        left_gripper_value = Value('d', 0.0, lock=True)        # [input]
+        right_gripper_value = Value('d', 0.0, lock=True)       # [input]
+        dual_gripper_data_lock = Lock()
+        dual_gripper_state_array = Array('d', 2, lock=False)   # current left, right gripper state(2) data.
+        dual_gripper_action_array = Array('d', 2, lock=False)  # current left, right gripper action(2) data.
+        gripper_ctrl = Gripper_Controller(left_gripper_value, right_gripper_value, dual_gripper_data_lock, dual_gripper_state_array, dual_gripper_action_array, simulation_mode=args.sim)
+    elif args.ee == "inspire1":
+        left_hand_pos_array = Array('d', 75, lock = True)      # [input]
+        right_hand_pos_array = Array('d', 75, lock = True)     # [input]
+        dual_hand_data_lock = Lock()
+        dual_hand_state_array = Array('d', 12, lock = False)   # [output] current left, right hand state(12) data.
+        dual_hand_action_array = Array('d', 12, lock = False)  # [output] current left, right hand action(12) data.
+        hand_ctrl = Inspire_Controller(left_hand_pos_array, right_hand_pos_array, dual_hand_data_lock, dual_hand_state_array, dual_hand_action_array)
+    elif args.ee == 'no_hand':
+        pass
+    else:
+        pass
+
+    # head control
+    head_pos_array = Array('d', 2, lock=True)  # [input] head position array (yaw, roll)
+    ypr = Array('f', 3, lock=True)
+    head_ctrl = Dynamixel_Controller(head_pos_array)
+
+    # simulation mode
+    if args.sim:
+        reset_pose_publisher = ChannelPublisher("rt/reset_pose/cmd", String_)
+        reset_pose_publisher.Init()
+        from teleop.utils.sim_state_topic import start_sim_state_subscribe
+        sim_state_subscriber = start_sim_state_subscribe()
+
+    # controller + motion mode
+    if args.xr_mode == 'controller' and args.motion:
+        from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
+        sport_client = LocoClient()
+        sport_client.SetTimeout(0.0001)
+        sport_client.Init()
+    
+    # record + headless mode
+    if args.record and args.headless:
+        recorder = EpisodeWriter(task_dir = args.task_dir, frequency = args.frequency, rerun_log = False)
+    elif args.record and not args.headless:
+        recorder = EpisodeWriter(task_dir = args.task_dir, frequency = args.frequency, rerun_log = True)
+        
+    try:
+        logger_mp.info("Please enter the start signal (enter 'r' to start the subsequent program)")
+        while not start_signal:
+            time.sleep(0.01)
+        arm_ctrl.speed_gradual_max()
+        while running:
+            start_time = time.time()
+
+
+            if args.record and should_toggle_recording:
+                should_toggle_recording = False
+                if not is_recording:
+                    if recorder.create_episode():
+                        is_recording = True
+                    else:
+                        logger_mp.error("Failed to create episode. Recording not started.")
+                else:
+                    is_recording = False
+                    recorder.save_episode()
+                    if args.sim:
+                        publish_reset_category(1, reset_pose_publisher)
+            # get input data
+            tele_data = tv_wrapper.get_motion_state_data()
+            if (args.ee == 'dex3' or args.ee == 'inspire1') and args.xr_mode == 'hand':
+                with left_hand_pos_array.get_lock():
+                    left_hand_pos_array[:] = tele_data.left_hand_pos.flatten()
+                with right_hand_pos_array.get_lock():
+                    right_hand_pos_array[:] = tele_data.right_hand_pos.flatten()
+            elif args.ee == 'gripper' and args.xr_mode == 'controller':
+                with left_gripper_value.get_lock():
+                    left_gripper_value.value = tele_data.left_trigger_value
+                with right_gripper_value.get_lock():
+                    right_gripper_value.value = tele_data.right_trigger_value
+            elif args.ee == 'gripper' and args.xr_mode == 'hand':
+                with left_gripper_value.get_lock():
+                    left_gripper_value.value = tele_data.left_pinch_value
+                with right_gripper_value.get_lock():
+                    right_gripper_value.value = tele_data.right_pinch_value
+            else:
+                pass      
+
+            # head control
+            head_pose = tele_data.head_pose  # array of [yaw, pitch, roll]
+            # head_mat = grd_yup2grd_zup[:3, :3] @ head_pose[:3, :3] @ grd_yup2grd_zup[:3, :3].T
+            head_mat = head_pose
+            if np.sum(head_mat) == 0:
+                head_mat = np.eye(3)
+                ypr_ = np.array([1.574, 0, 0])  # 초기값 (yaw, pitch, roll)
+            else:
+                head_rot = rotations.quaternion_from_matrix(head_mat[0:3, 0:3])
+                ypr_ = rotations.euler_from_quaternion(head_rot, 2, 1, 0, False)
+            try:
+                with head_pos_array.get_lock() and ypr.get_lock():
+                    if ypr_[0]==0 and ypr_[1]==0:
+                        ypr[0] = 1.574
+                        ypr[1] = 0
+                    else:
+                        ypr[0] = ypr_[0] + (1.574+0.5585993)
+                        if ypr[0]<0.634:
+                            ypr[0] = 0.634
+                        if ypr[0]>2.596:
+                            ypr[0] = 2.596
+                        ypr[1] = ypr_[1]
+                        if ypr[1]<-0.3:
+                            ypr[1] = -0.3
+                        if ypr[1]>1.574:
+                            ypr[1] = 1.574
+                    head_pos_array[0] = ypr[0]
+                    head_pos_array[1] = ypr[1]
+                    print("ypr: ", ypr[0], "     ", ypr[1])
+                    print("ypr_: ", ypr_[0], "     ", ypr_[1])
+            except:
+                pass
+
+            # high level control
+            if args.xr_mode == 'controller' and args.motion:
+                # quit teleoperate
+                if tele_data.tele_state.right_aButton:
+                    running = False
+                # command robot to enter damping mode. soft emergency stop function
+                if tele_data.tele_state.left_thumbstick_state and tele_data.tele_state.right_thumbstick_state:
+                    sport_client.Damp()
+                # control, limit velocity to within 0.3
+                sport_client.Move(-tele_data.tele_state.left_thumbstick_value[1]  * 0.3,
+                                    -tele_data.tele_state.left_thumbstick_value[0]  * 0.3,
+                                    -tele_data.tele_state.right_thumbstick_value[0] * 0.3)
+
+            # get current robot state data.
+            current_lr_arm_q  = arm_ctrl.get_current_dual_arm_q()
+            current_lr_arm_dq = arm_ctrl.get_current_dual_arm_dq()
+
+            # solve ik using motor data and wrist pose, then use ik results to control arms.
+            time_ik_start = time.time()
+            sol_q, sol_tauff  = arm_ik.solve_ik(tele_data.left_arm_pose, tele_data.right_arm_pose, current_lr_arm_q, current_lr_arm_dq)
+            time_ik_end = time.time()
+            if args.left_fix == True:
+                left_arm_fix_q = np.concatenate([
+                    np.array([0.072, 0.250, 0.397, 0.869, -0.012, -0.884, 0.2884]),
+                    sol_q[7:].copy()
+                ])
+                sol_q = left_arm_fix_q
+            logger_mp.debug(f"ik:\t{round(time_ik_end - time_ik_start, 6)}")
+            arm_ctrl.ctrl_dual_arm(sol_q, sol_tauff)
+            
+            current_full_image = tv_img_array.copy()
+                
+            # 이미지 슬라이싱 및 시각화 준비
+            current_idx = 0
+            
+            # 이미지를 두 줄로 나누기 위한 리스트
+            first_row_images = []
+            second_row_images = []
+            
+            # Head RGB1
+            current_head_rgb1 = current_full_image[:, current_idx : current_idx + HEAD_RGB_SINGLE_WIDTH]
+            current_idx += HEAD_RGB_SINGLE_WIDTH
+            first_row_images.append(cv2.resize(current_head_rgb1, (HEAD_RGB_SINGLE_WIDTH // 2, CAMERA_HEIGHT // 2)))
+            
+            # Head RGB2 
+            if BINOCULAR:           
+                current_head_rgb2 = current_full_image[:, current_idx : current_idx + HEAD_RGB_SINGLE_WIDTH]
+                current_idx += HEAD_RGB_SINGLE_WIDTH
+                first_row_images.append(cv2.resize(current_head_rgb2, (HEAD_RGB_SINGLE_WIDTH // 2, CAMERA_HEIGHT // 2)))
+
+            # Head Depth (head_enable_depth에 따라 포함)
+            current_head_depth = None
+            if img_config['head_enable_depth']:
+                current_head_depth = current_full_image[:, current_idx : current_idx + HEAD_RGB_SINGLE_WIDTH]
+                current_idx += HEAD_RGB_SINGLE_WIDTH
+                first_row_images.append(cv2.resize(current_head_depth, (HEAD_RGB_SINGLE_WIDTH // 2, CAMERA_HEIGHT // 2)))
+            
+            # Wrist Cameras (RGB + Depth) 동적 처리
+            current_wrist_rgb_images = {}
+            current_wrist_depth_images = {}
+            
+            # 전체 카메라 이미지 개수를 세어 4개씩 줄을 나눔
+            # Head RGB1, Head RGB2, Head Depth (선택적) -> 최대 3개
+            # 나머지 Wrist 카메라 이미지는 한 카메라당 RGB, Depth (선택적) -> 최대 2개
+            
+            # Head 카메라 이미지가 3개인 경우, 첫 번째 줄에 3개 이미지가 들어가고,
+            # 첫 번째 Wrist 카메라의 RGB가 첫 번째 줄의 4번째 이미지로 들어감
+            # 이후 이미지는 두 번째 줄로 이동
+            
+            wrist_images_processed_count = 0
+            
+            for i, wrist_id in enumerate(img_config['wrist_camera_id_numbers']):
+                # Wrist RGB
+                wrist_rgb_image = current_full_image[:, current_idx : current_idx + WRIST_IMG_WIDTH]
+                current_idx += WRIST_IMG_WIDTH
+                
+                resized_wrist_rgb = cv2.resize(wrist_rgb_image, (WRIST_IMG_WIDTH // 2, CAMERA_HEIGHT // 2))
+                if len(first_row_images) < 4:
+                    first_row_images.append(resized_wrist_rgb)
+                else:
+                    second_row_images.append(resized_wrist_rgb)
+                current_wrist_rgb_images[f"wrist_color_{i}"] = wrist_rgb_image
+                wrist_images_processed_count += 1
+
+                # Wrist Depth (wrist_enable_depth_flags에 따라 포함)
+                if img_config['wrist_enable_depth_flags'][i]:
+                    wrist_depth_image = current_full_image[:, current_idx : current_idx + WRIST_IMG_WIDTH]
+                    current_idx += WRIST_IMG_WIDTH
+                    
+                    resized_wrist_depth = cv2.resize(wrist_depth_image, (WRIST_IMG_WIDTH // 2, CAMERA_HEIGHT // 2))
+                    if len(first_row_images) < 4:
+                        first_row_images.append(resized_wrist_depth)
+                    else:
+                        second_row_images.append(resized_wrist_depth)
+                    current_wrist_depth_images[f"wrist_depth_{i}"] = wrist_depth_image
+                    wrist_images_processed_count += 1
+            
+            # 모든 이미지를 가로로 합쳐서 표시합니다.
+            # np.hstack은 리스트의 모든 이미지를 동일한 높이로 가정합니다.
+            
+            final_display_image = None
+            
+            if first_row_images:
+                first_row_hstack = np.hstack(first_row_images)
+                if second_row_images:
+                    second_row_hstack = np.hstack(second_row_images)
+                    
+                    # 두 줄의 폭을 맞춰야 함 (더 짧은 줄에 빈 공간 추가)
+                    max_row_width = max(first_row_hstack.shape[1], second_row_hstack.shape[1])
+                    
+                    if first_row_hstack.shape[1] < max_row_width:
+                        padding = np.zeros((first_row_hstack.shape[0], max_row_width - first_row_hstack.shape[1], 3), dtype=np.uint8)
+                        first_row_hstack = np.hstack((first_row_hstack, padding))
+                    elif second_row_hstack.shape[1] < max_row_width:
+                        padding = np.zeros((second_row_hstack.shape[0], max_row_width - second_row_hstack.shape[1], 3), dtype=np.uint8)
+                        second_row_hstack = np.hstack((second_row_hstack, padding))
+                        
+                    final_display_image = np.vstack((first_row_hstack, second_row_hstack))
+                else:
+                    final_display_image = first_row_hstack
+            elif second_row_images: # 첫 번째 줄이 비어있고 두 번째 줄만 있을 경우
+                final_display_image = np.hstack(second_row_images)
+
+            # if not args.headless:
+            tv_resized_image = cv2.resize(tv_img_array, (tv_img_shape[1] // 2, tv_img_shape[0] // 2))
+            cv2.imshow("record image", final_display_image)
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord('q'):
+                stop_listening()
+                running = False
+                if args.sim:
+                    publish_reset_category(2, reset_pose_publisher)
+            elif key == ord('s'):
+                should_toggle_recording = True
+            elif key == ord('a'):
+                if args.sim:
+                    publish_reset_category(2, reset_pose_publisher)
+
+            # record data
+            if args.record:
+                # dex hand or gripper
+                if args.ee == "dex3" and args.xr_mode == 'hand':
+                    with dual_hand_data_lock:
+                        left_ee_state = dual_hand_state_array[:7]
+                        right_ee_state = dual_hand_state_array[-7:]
+                        left_hand_action = dual_hand_action_array[:7]
+                        right_hand_action = dual_hand_action_array[-7:]
+                        current_body_state = []
+                        current_body_action = []
+                elif args.ee == "gripper" and args.xr_mode == 'hand':
+                    with dual_gripper_data_lock:
+                        left_ee_state = [dual_gripper_state_array[1]]
+                        right_ee_state = [dual_gripper_state_array[0]]
+                        left_hand_action = [dual_gripper_action_array[1]]
+                        right_hand_action = [dual_gripper_action_array[0]]
+                        current_body_state = []
+                        current_body_action = []
+                elif args.ee == "gripper" and args.xr_mode == 'controller':
+                    with dual_gripper_data_lock:
+                        left_ee_state = [dual_gripper_state_array[1]]
+                        right_ee_state = [dual_gripper_state_array[0]]
+                        left_hand_action = [dual_gripper_action_array[1]]
+                        right_hand_action = [dual_gripper_action_array[0]]
+                        current_body_state = arm_ctrl.get_current_motor_q().tolist()
+                        current_body_action = [-tele_data.tele_state.left_thumbstick_value[1]  * 0.3,
+                                                -tele_data.tele_state.left_thumbstick_value[0]  * 0.3,
+                                                -tele_data.tele_state.right_thumbstick_value[0] * 0.3]
+                elif args.ee == "inspire1" and args.xr_mode == 'hand':
+                    with dual_hand_data_lock:
+                        left_ee_state = dual_hand_state_array[:6]
+                        right_ee_state = dual_hand_state_array[-6:]
+                        left_hand_action = dual_hand_action_array[:6]
+                        right_hand_action = dual_hand_action_array[-6:]
+                        current_body_state = []
+                        current_body_action = []
+                else:
+                    left_ee_state = []
+                    right_ee_state = []
+                    left_hand_action = []
+                    right_hand_action = []
+                    current_body_state = []
+                    current_body_action = []
+                    
+                # arm state and action
+                left_arm_state  = current_lr_arm_q[:7]
+                right_arm_state = current_lr_arm_q[-7:]
+                left_arm_action = sol_q[:7]
+                right_arm_action = sol_q[-7:]
+                if is_recording:
+                    colors = {}
+                    depths = {}
+                    colors[f"head_color_0"] = current_head_rgb1
+                    if BINOCULAR:
+                        colors[f"head_color_1"] = current_head_rgb2
+                    if img_config['head_enable_depth'] and current_head_depth is not None:
+                        depths[f"head_depth_0"] = current_head_depth # Head Depth를 colors에 저장
+                    
+
+                    # Wrist Cameras RGB 및 Depth 동적 기록 (모두 colors에 저장)
+                    colors.update(current_wrist_rgb_images) # 모든 wrist RGB 이미지 추가
+                    depths.update(current_wrist_depth_images) # 모든 wrist Depth 이미지 추가 (colors에 저장)
+                    states = {
+                        "left_arm": {                                                                    
+                            "qpos":   left_arm_state.tolist(),    # numpy.array -> list
+                            "qvel":   [],                          
+                            "torque": [],                        
+                        }, 
+                        "right_arm": {                                                                    
+                            "qpos":   right_arm_state.tolist(),       
+                            "qvel":   [],                          
+                            "torque": [],                         
+                        },                        
+                        "left_ee": {
+                            "qpos":   left_ee_state,           
+                            "qvel":   [],                           
+                            "torque": [],                          
+                        }, 
+                        "right_ee": {
+                            "qpos":   right_ee_state,       
+                            "qvel":   [],                           
+                            "torque": [],  
+                        }, 
+                        "body": {
+                            "qpos": current_body_state,
+                        }, 
+                    }
+                    actions = {
+                        "left_arm": {                                   
+                            "qpos":   left_arm_action.tolist(),       
+                            "qvel":   [],       
+                            "torque": [],      
+                        }, 
+                        "right_arm": {                                   
+                            "qpos":   right_arm_action.tolist(),       
+                            "qvel":   [],       
+                            "torque": [],       
+                        },                         
+                        "left_ee": {
+                            "qpos":   left_hand_action,       
+                            "qvel":   [],       
+                            "torque": [],       
+                        }, 
+                        "right_ee": {
+                            "qpos":   right_hand_action,       
+                            "qvel":   [],       
+                            "torque": [], 
+                        }, 
+                        "body": {
+                            "qpos": current_body_action,
+                        }, 
+                    }
+                    if args.sim:
+                        sim_state = sim_state_subscriber.read_data()            
+                        recorder.add_item(colors=colors, depths=depths, states=states, actions=actions, sim_state=sim_state)
+                    else:
+                        recorder.add_item(colors=colors, depths=depths, states=states, actions=actions)
+
+            current_time = time.time()
+            time_elapsed = current_time - start_time
+            if time_elapsed > (1 / args.frequency):
+                logger_mp.info(f"Time elapsed: {time_elapsed:.6f} seconds, which is longer than the target frequency interval.")
+                # sleep to maintain the desired frequency
+            sleep_time = max(0, (1 / args.frequency) - time_elapsed)
+            time.sleep(sleep_time)
+            logger_mp.debug(f"main process sleep: {sleep_time}")
+
+    except KeyboardInterrupt:
+        logger_mp.info("KeyboardInterrupt, exiting program...")
+    except Exception as e:
+        import traceback
+        logger_mp.info(traceback.format_exc())
+    finally:
+        arm_ctrl.ctrl_dual_arm_go_home()
+        if args.sim:
+            sim_state_subscriber.stop_subscribe()
+        tv_img_shm.close()
+        tv_img_shm.unlink()
+        if args.record:
+            recorder.close()
+        listen_keyboard_thread.join()
+        logger_mp.info("Finally, exiting program...")
+        exit(0)
