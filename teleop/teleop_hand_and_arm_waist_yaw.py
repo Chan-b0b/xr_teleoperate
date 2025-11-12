@@ -15,10 +15,12 @@ parent_dir = os.path.dirname(current_dir)
 sys.path.append(parent_dir)
 
 from televuer import TeleVuerWrapper
-from teleop.robot_control.robot_arm import G1_29_ArmController, G1_23_ArmController, H1_2_ArmController, H1_ArmController
-from teleop.robot_control.robot_arm_g1_waist_yaw import G1_29_ArmController as G1_29_ArmController_WaistYaw
-from teleop.robot_control.robot_arm_ik import G1_29_ArmIK, G1_23_ArmIK, H1_2_ArmIK, H1_ArmIK
+from teleop.robot_control.robot_arm import G1_23_ArmController, H1_ArmController
+from teleop.robot_control.robot_arm_waist_yaw import G1_29_ArmController as G1_29_ArmController_WaistYaw
+from teleop.robot_control.robot_arm_waist_yaw import H1_2_ArmController as H1_2_ArmController_WaistYaw
+from teleop.robot_control.robot_arm_ik import G1_23_ArmIK, H1_2_ArmIK
 from teleop.robot_control.robot_arm_ik_improved import G1_29_ArmIK_Improved as G1_29_ArmIK_Improved
+from teleop.robot_control.robot_arm_ik_improved import H1_2_ArmIK_Improved as H1_2_ArmIK_Improved
 from teleop.robot_control.robot_hand_unitree import Dex3_1_Controller, Dex1_1_Gripper_Controller
 from teleop.robot_control.robot_hand_inspire import Inspire_Controller
 from teleop.robot_control.robot_hand_inspire_FTP import Inspire_Controller as Inspire_ControllerFTP
@@ -170,30 +172,30 @@ if __name__ == '__main__':
         }
     else:
         img_config = {
-        "_comment_camera_type": "opencv or realsense or zed",
-        "_comment_camera_image_shape": "480, 1716 for Zed Camera. 480, 1280 for Binocular Camera. All other cameras are 480, 640",
-        "_comment_camera_id_numbers": "/dev/video_zed_mini for zed camera. Right Wrist = 218622272884. Front = 336222300294. Left Wrist = 218622271781. D435I = 939622071473",
-        "head_enable_depth": True, # Head 카메라의 Depth 활성화 여부
-        "fps": 30,
-        "head_camera_type": "zed",
-        "head_camera_image_shape": [CAMERA_HEIGHT, HEAD_RGB_SINGLE_WIDTH], # 단일 head 이미지 해상도 (폭은 나중에 계산)
-        "head_camera_id_numbers": [0],
-        # "wrist_camera_type": "realsense",
-        # "wrist_camera_image_shape": [CAMERA_HEIGHT, WRIST_IMG_WIDTH], # 단일 wrist 이미지 해상도
-        # # "wrist_camera_id_numbers": ["336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
-        # # "wrist_camera_id_numbers": ["336222300294"], # only 복부 카메라 ID 목록 (추가 가능)
-        # "wrist_camera_id_numbers": ["939622071473", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
-        # # "wrist_camera_id_numbers": ["939622071473", "336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
-        # "wrist_enable_depth_flags": [False], # 각 손목 카메라별 Depth 활성화 여부
+            "_comment_camera_type": "opencv or realsense or zed",
+            "_comment_camera_image_shape": "480, 1716 for Zed Camera. 480, 1280 for Binocular Camera. All other cameras are 480, 640",
+            "_comment_camera_id_numbers": "/dev/video_zed_mini for zed camera. Right Wrist = 218622272884. Front = 336222300294. Left Wrist = 218622271781. D435I = 939622071473",
+            "head_enable_depth": True, # Head 카메라의 Depth 활성화 여부
+            "fps": 30,
+            "head_camera_type": "zed",
+            "head_camera_image_shape": [CAMERA_HEIGHT, HEAD_RGB_SINGLE_WIDTH], # 단일 head 이미지 해상도 (폭은 나중에 계산)
+            "head_camera_id_numbers": [0],
+            # "wrist_camera_type": "realsense",
+            # "wrist_camera_image_shape": [CAMERA_HEIGHT, WRIST_IMG_WIDTH], # 단일 wrist 이미지 해상도
+            # # "wrist_camera_id_numbers": ["336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+            # # "wrist_camera_id_numbers": ["336222300294"], # only 복부 카메라 ID 목록 (추가 가능)
+            # "wrist_camera_id_numbers": ["939622071473", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+            # # "wrist_camera_id_numbers": ["939622071473", "336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+            # "wrist_enable_depth_flags": [False], # 각 손목 카메라별 Depth 활성화 여부
 
-        "wrist_camera_type": "",
-        "wrist_camera_image_shape": [0, 0], # 단일 wrist 이미지 해상도
-        # "wrist_camera_id_numbers": ["336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
-        # "wrist_camera_id_numbers": ["336222300294"], # only 복부 카메라 ID 목록 (추가 가능)
-        "wrist_camera_id_numbers": [""], # 손목 카메라 ID 목록 (추가 가능)
-        # "wrist_camera_id_numbers": ["939622071473", "336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
-        "wrist_enable_depth_flags": [False], # 각 손목 카메라별 Depth 활성화 여부
-        "debug": False
+            "wrist_camera_type": "",
+            "wrist_camera_image_shape": [0, 0], # 단일 wrist 이미지 해상도
+            # "wrist_camera_id_numbers": ["336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+            # "wrist_camera_id_numbers": ["336222300294"], # only 복부 카메라 ID 목록 (추가 가능)
+            "wrist_camera_id_numbers": [""], # 손목 카메라 ID 목록 (추가 가능)
+            # "wrist_camera_id_numbers": ["939622071473", "336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+            "wrist_enable_depth_flags": [False], # 각 손목 카메라별 Depth 활성화 여부
+            "debug": False
         }
 
     total_head_width = HEAD_RGB_SINGLE_WIDTH * 2 if BINOCULAR else HEAD_RGB_SINGLE_WIDTH # RGB1 + RGB2
@@ -260,8 +262,11 @@ if __name__ == '__main__':
         arm_ctrl = G1_23_ArmController(simulation_mode=args.sim)
         arm_ik = G1_23_ArmIK()
     elif args.arm == "H1_2":
-        arm_ctrl = H1_2_ArmController(simulation_mode=args.sim)
-        arm_ik = H1_2_ArmIK()
+        arm_ctrl = H1_2_ArmController_WaistYaw(motion_mode=args.motion, simulation_mode=args.sim, left_fix=args.left_fix)
+        arm_ik = H1_2_ArmIK_Improved()
+        # Enable waist yaw control
+        arm_ctrl.waist_yaw_enabled = True
+        logger_mp.info("H1_2 waist yaw pedal control enabled. Use 'a' (left pedal), 'b' (right pedal), 'i' (return home).")
     elif args.arm == "H1":
         arm_ctrl = H1_ArmController(simulation_mode=args.sim)
 
@@ -328,7 +333,7 @@ if __name__ == '__main__':
         
     try:
         logger_mp.info("Please enter the start signal (enter 'r' to start the subsequent program)")
-        if args.arm == "G1_29":
+        if args.arm == "G1_29" or args.arm == "H1_2":
             logger_mp.info("Waist Yaw Pedal Control Keys:")
             logger_mp.info("  'a' - LEFT pedal (hold for continuous LEFT rotation)")
             logger_mp.info("  'b' - RIGHT pedal (hold for continuous RIGHT rotation)")
@@ -459,6 +464,7 @@ if __name__ == '__main__':
             time_ik_start = time.time()
             sol_q, sol_tauff, sol_dq  = arm_ik.solve_ik(tele_data.left_arm_pose, tele_data.right_arm_pose, current_lr_arm_q, current_lr_arm_dq)
             time_ik_end = time.time()
+
             if args.left_fix == True:
                 left_arm_fix_q = np.concatenate([
                     np.array([0.072, 0.250, 0.397, 0.869, -0.012, -0.884, 0.2884]),
@@ -469,7 +475,7 @@ if __name__ == '__main__':
             arm_ctrl.ctrl_dual_arm(sol_q, sol_tauff)
 
             # Waist yaw control for G1_29 (new pedal-based system)
-            if args.arm == "G1_29":
+            if args.arm == "G1_29" or args.arm == "H1_2":
                 # Handle continuous pedal rotation
                 if waist_yaw_pedal_left_pressed:
                     arm_ctrl.start_continuous_left_rotation()
@@ -607,7 +613,7 @@ if __name__ == '__main__':
                         right_hand_action = dual_hand_action_array[-7:]
                         
                         # Include waist yaw data for G1_29
-                        if args.arm == "G1_29":
+                        if args.arm == "G1_29" or args.arm == "H1_2":
                             current_waist_yaw_state = arm_ctrl.get_current_motor_q()[12]  # kWaistYaw = 12
                             current_waist_yaw_target = arm_ctrl.waist_yaw_target
                             current_body_state = [current_waist_yaw_state]
@@ -623,7 +629,7 @@ if __name__ == '__main__':
                         right_hand_action = [dual_gripper_action_array[1]]
                         
                         # Include waist yaw data for G1_29
-                        if args.arm == "G1_29":
+                        if args.arm == "G1_29" or args.arm == "H1_2":
                             current_waist_yaw_state = arm_ctrl.get_current_motor_q()[12]  # kWaistYaw = 12
                             current_waist_yaw_target = arm_ctrl.waist_yaw_target
                             current_body_state = [current_waist_yaw_state]
@@ -643,7 +649,7 @@ if __name__ == '__main__':
                         motion_action = [-tele_data.tele_state.left_thumbstick_value[1]  * 0.3,
                                         -tele_data.tele_state.left_thumbstick_value[0]  * 0.3,
                                         -tele_data.tele_state.right_thumbstick_value[0] * 0.3]
-                        if args.arm == "G1_29":
+                        if args.arm == "G1_29" or args.arm == "H1_2":
                             motion_action.append(arm_ctrl.waist_yaw_target)  # Add waist yaw target
                         current_body_action = motion_action
                 elif (args.ee == "inspire1" or args.ee == "brainco" or args.ee == "inspire2") and args.xr_mode == "hand":
@@ -654,7 +660,7 @@ if __name__ == '__main__':
                         right_hand_action = dual_hand_action_array[-6:]
                         
                         # Include waist yaw data for G1_29
-                        if args.arm == "G1_29":
+                        if args.arm == "G1_29" or args.arm == "H1_2":
                             current_waist_yaw_state = arm_ctrl.get_current_motor_q()[12]  # kWaistYaw = 12
                             current_waist_yaw_target = arm_ctrl.waist_yaw_target
                             current_body_state = [current_waist_yaw_state]
@@ -669,7 +675,7 @@ if __name__ == '__main__':
                     left_hand_action = []
                     right_hand_action = []
                     
-                    if args.arm == "G1_29":
+                    if args.arm == "G1_29" or args.arm == "H1_2":
                         # Get current waist yaw state and target (action)
                         current_waist_yaw_state = arm_ctrl.get_current_motor_q()[12]  # kWaistYaw = 12
                         current_waist_yaw_target = arm_ctrl.waist_yaw_target
@@ -807,6 +813,10 @@ if __name__ == '__main__':
 
     except KeyboardInterrupt:
         logger_mp.info("KeyboardInterrupt, exiting program...")
+    except Exception as e:
+        import traceback
+
+        print(traceback.format_exc())
     finally:
         arm_ctrl.ctrl_dual_arm_go_home()
         if args.sim:
@@ -816,5 +826,5 @@ if __name__ == '__main__':
         if args.record:
             recorder.close()
         listen_keyboard_thread.join()
-        logger_mp.info("Finally, exiting program...")
+        logger_mp.info("Finally, exiting program end...")
         exit(0)
