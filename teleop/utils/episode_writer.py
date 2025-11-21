@@ -65,6 +65,8 @@ class EpisodeWriter():
                     "right_arm":  [],
                     "right_ee": [],
                     "body":       [],
+                    "left_leg": [],
+                    "right_leg": []
                 },
 
                 "tactile_names": {

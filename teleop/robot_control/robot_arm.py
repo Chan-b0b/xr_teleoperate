@@ -12,13 +12,20 @@ from unitree_sdk2py.idl.unitree_go.msg.dds_ import ( LowCmd_  as go_LowCmd, LowS
 from unitree_sdk2py.idl.default import unitree_go_msg_dds__LowCmd_
 from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
 
+# stand_q = [
+#     -0.26773834, -0.02886438,  0.02314281,  0.51035547, -0.2644988,   0.02171616,
+#     -0.23802385,  0.00666428, -0.00588036,  0.45418596, -0.25564903, -0.05142117,
+#     -0.00171757,  0.,          0.,
+#     0.2911973,   0.21536684, -0.02536267,  0.97964668,  0.06205654,  0.07514071, -0.0302031,
+#     0.29247999, -0.21656477, 0.03466272,  0.97904754, -0.12390709,  0.0477674,   0.04607249
+# ] lower
 stand_q = [
-    -0.26773834, -0.02886438,  0.02314281,  0.51035547, -0.2644988,   0.02171616,
-    -0.23802385,  0.00666428, -0.00588036,  0.45418596, -0.25564903, -0.05142117,
-    -0.00171757,  0.,          0.,
+    -0.071, 0.005,  0.008,  0.132, -0.072,   -0.00435,
+    -0.032,  0.009, 0.018,  0.126, -0.123, -0.01502,
+    -0.0,  0.,          0.,
     0.2911973,   0.21536684, -0.02536267,  0.97964668,  0.06205654,  0.07514071, -0.0302031,
     0.29247999, -0.21656477, 0.03466272,  0.97904754, -0.12390709,  0.0477674,   0.04607249
-]
+] # higher
 stand_dq = [
     0.01542746, -0.00109083, -0.00685665, -0.00545415,  0.00538498, -0.00921441,
     0.01714163, -0.0141808,  -0.00685665, -0.01090831, -0.00652994, -0.00921766,
@@ -141,11 +148,12 @@ class G1_29_ArmController:
             ChannelFactoryInitialize(1)
         else:
             ChannelFactoryInitialize(0)
-            # 디버그 모드 전환
-            msc = MotionSwitcherClient()
-            msc.SetTimeout(2.0)
-            msc.Init()
-            msc.ReleaseMode()
+            # motion mode가 아닐 경우 디버그 모드 전환
+            if not self.motion_mode:
+                msc = MotionSwitcherClient()
+                msc.SetTimeout(2.0)
+                msc.Init()
+                msc.ReleaseMode()
 
         if self.motion_mode:
             self.lowcmd_publisher = ChannelPublisher(kTopicLowCommand_Motion, hg_LowCmd)
@@ -232,7 +240,6 @@ class G1_29_ArmController:
         _delta_dt = 0.02
         _duration = 3.
         start_time = time.time()
-        
         while _time <= _duration:
             for id in G1_29_JointLegIndex:
                 self.msg.motor_cmd[id].tau = stand_tau[id]

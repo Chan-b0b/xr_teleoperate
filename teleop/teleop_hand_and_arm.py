@@ -43,12 +43,16 @@ def on_press(key):
     global running, start_signal, should_toggle_recording
     if key == 'r':
         start_signal = True
-        logger_mp.info("Program start signal received.")
+        logger_mp.info("Program start signal received. " + str(key))
     elif key == 'q' and start_signal == True:
         stop_listening()
         running = False
-    elif key == 's' and start_signal == True:
-        should_toggle_recording = True
+    elif key == 'c' or key == 'a' or key == 'b' or key == 's':
+        if start_signal:
+            should_toggle_recording = True
+        elif not start_signal:
+            start_signal = True
+            logger_mp.info("Program start signal received. " + str(key))
     else:
         logger_mp.info(f"{key} was pressed, but no action is defined for this key.")
 listen_keyboard_thread = threading.Thread(target=listen_keyboard, kwargs={"on_press": on_press, "until": None, "sequential": False,}, daemon=True)
@@ -111,10 +115,11 @@ if __name__ == '__main__':
         "head_camera_id_numbers": [0],
         "wrist_camera_type": "realsense",
         "wrist_camera_image_shape": [CAMERA_HEIGHT, WRIST_IMG_WIDTH], # 단일 wrist 이미지 해상도
-        "wrist_camera_id_numbers": ["336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+        # "wrist_camera_id_numbers": ["336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
+        "wrist_camera_id_numbers": ["336222300294"], # only 복부 카메라 ID 목록 (추가 가능)
         # "wrist_camera_id_numbers": ["939622071473", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
         # "wrist_camera_id_numbers": ["939622071473", "336222300294", "218622272884"], # 손목 카메라 ID 목록 (추가 가능)
-        "wrist_enable_depth_flags": [False, False], # 각 손목 카메라별 Depth 활성화 여부
+        "wrist_enable_depth_flags": [False], # 각 손목 카메라별 Depth 활성화 여부
         "debug": False
         }
 
@@ -419,7 +424,7 @@ if __name__ == '__main__':
                 running = False
                 if args.sim:
                     publish_reset_category(1, reset_pose_publisher)
-            elif key == ord('s'):
+            elif key == ord('c') or key == ord('s') or key == ord('a') or key == ord('b'):
                 should_toggle_recording = True
             elif key == ord('a'):
                 if args.sim:
