@@ -77,11 +77,11 @@ if __name__ == '__main__':
     args = parser.parse_args()
     logger_mp.info(f"args: {args}")
 
-    CAMERA_HEIGHT = 1080          # 카메라의 높이 (모든 카메라 동일)
-    HEAD_RGB_SINGLE_WIDTH = 1920  # Head 카메라의 단일 RGB 이미지 폭 (Zed = 858, Realsense = 640)
-    WRIST_IMG_WIDTH = 640        # Wrist 카메라의 RGB 및 Depth 이미지 각각의 폭 (Realsense = 640)
+    CAMERA_HEIGHT = 480          # 카메라의 높이 (모든 카메라 동일)
+    HEAD_RGB_SINGLE_WIDTH = 858  # Head 카메라의 단일 RGB 이미지 폭 (Zed = 858, Realsense = 640)
+    WRIST_IMG_WIDTH = 858        # Wrist 카메라의 RGB 및 Depth 이미지 각각의 폭 (Realsense = 640)
     # 이미지 파싱 로직에 사용될 상수 정의
-    BINOCULAR = False # 쌍안 카메라 사용 여부 (ZED 스테레오 카메라 or OpenCV 쌍안 카메라)
+    BINOCULAR = True # 쌍안 카메라 사용 여부 (ZED 스테레오 카메라 or OpenCV 쌍안 카메라)
     WRIST = False     # Wrist 카메라가 존재하는지 여부
 
     # image client: img_config should be the same as the configuration in image_server.py (of Robot's development computing unit)
@@ -103,7 +103,7 @@ if __name__ == '__main__':
         "_comment_camera_type": "opencv or realsense or zed",
         "_comment_camera_image_shape": "480, 1716 for Zed Camera. 480, 1280 for Binocular Camera. All other cameras are 480, 640",
         "_comment_camera_id_numbers": "/dev/video_zed_mini for zed camera. Right Wrist = 218622272884. Front = 336222300294. Left Wrist = 218622271781. D435I = 939622071473",
-        "head_enable_depth": False, # Head 카메라의 Depth 활성화 여부
+        "head_enable_depth": True, # Head 카메라의 Depth 활성화 여부
         "fps": 30,
         "head_camera_type": "realsense",
         "head_camera_image_shape": [CAMERA_HEIGHT, HEAD_RGB_SINGLE_WIDTH], # 단일 head 이미지 해상도 (폭은 나중에 계산)
@@ -159,7 +159,7 @@ if __name__ == '__main__':
     if args.sim:
         img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False, server_address="127.0.0.1") # img_config 전달
     else:
-        img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False) # img_config 전달
+        img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False, server_address="192.168.123.163") # img_config 전달
 
     image_receive_thread = threading.Thread(target = img_client.receive_process, daemon = True)
     image_receive_thread.daemon = True

@@ -563,7 +563,7 @@ class G1_29_ArmController:
         logger_mp.info(f"Waist yaw right rotation started: {angle_degrees}° in {duration}s")
         logger_mp.info(f"From cumulative {np.rad2deg(self.waist_yaw_cumulative_angle):.2f}° to {np.rad2deg(new_cumulative_angle):.2f}°")
     
-    def set_waist_yaw_angle(self, angle_degrees=0.0, duration=2.0):
+    def set_waist_yaw_angle(self, angle_degrees=0.0, duration=4.0):
         '''Set waist yaw to specific absolute angle in degrees.
         
         Args:

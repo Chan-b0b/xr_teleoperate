@@ -240,7 +240,10 @@ if __name__ == '__main__':
     if args.sim:
         img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False, server_address="127.0.0.1") # img_config 전달
     else:
-        img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False) # img_config 전달
+        if args.arm == "H1_2":
+            img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False, server_address="192.168.123.163")
+        else:
+            img_client = ImageClient(tv_img_shape=tv_img_shape, tv_img_shm_name=tv_img_shm.name, Unit_Test=False) # img_config 전달
 
     image_receive_thread = threading.Thread(target = img_client.receive_process, daemon = True)
     image_receive_thread.daemon = True
@@ -319,11 +322,12 @@ if __name__ == '__main__':
 
     # motion mode (both controller and hand mode)
     if args.motion:
-        from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
-        sport_client = LocoClient()
-        sport_client.SetTimeout(0.0001)
-        sport_client.Init()
-        logger_mp.info(f"Motion control enabled for {args.xr_mode} mode")
+        if args.xr_mode == "controller":
+            from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
+            sport_client = LocoClient()
+            sport_client.SetTimeout(0.0001)
+            sport_client.Init()
+            logger_mp.info(f"Motion control enabled for {args.xr_mode} mode")
     
     # record + headless mode
     if args.record and args.headless:
@@ -410,45 +414,6 @@ if __name__ == '__main__':
                     sport_client.Move(-tele_data.tele_state.left_thumbstick_value[1]  * 0.3,
                                       -tele_data.tele_state.left_thumbstick_value[0]  * 0.3,
                                       -tele_data.tele_state.right_thumbstick_value[0] * 0.3)
-                
-                elif args.xr_mode == "hand":
-                    # Keyboard motion control for hand mode (arrow keys)
-                    move_x = 0.0  # forward/backward
-                    move_y = 0.0  # left/right
-                    move_yaw = 0.0  # rotation
-                    
-                    motion_speed = 0.3  # Same speed limit as controller mode
-                    
-                    # Process motion signals and reset them
-                    if motion_forward:
-                        move_x = motion_speed
-                        motion_forward = False
-                        logger_mp.debug("Motion: Moving forward")
-                    elif motion_backward:
-                        move_x = -motion_speed
-                        motion_backward = False
-                        logger_mp.debug("Motion: Moving backward")
-                        
-                    if motion_left:
-                        move_y = motion_speed
-                        motion_left = False
-                        logger_mp.debug("Motion: Moving left")
-                    elif motion_right:
-                        move_y = -motion_speed
-                        motion_right = False
-                        logger_mp.debug("Motion: Moving right")
-                        
-                    if motion_turn_left:
-                        move_yaw = motion_speed
-                        motion_turn_left = False
-                        logger_mp.debug("Motion: Turning left")
-                    elif motion_turn_right:
-                        move_yaw = -motion_speed
-                        motion_turn_right = False
-                        logger_mp.debug("Motion: Turning right")
-                    
-                    # Send motion command
-                    sport_client.Move(move_x, move_y, move_yaw)
 
             # get current robot state data.
             current_lr_arm_q  = arm_ctrl.get_current_dual_arm_q()
@@ -462,6 +427,7 @@ if __name__ == '__main__':
 
             # solve ik using motor data and wrist pose, then use ik results to control arms.
             time_ik_start = time.time()
+            # tele_data.left_arm_pose[0,3] *= 1.1
             sol_q, sol_tauff, sol_dq  = arm_ik.solve_ik(tele_data.left_arm_pose, tele_data.right_arm_pose, current_lr_arm_q, current_lr_arm_dq)
             time_ik_end = time.time()
 
